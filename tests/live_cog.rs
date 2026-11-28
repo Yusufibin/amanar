@@ -45,7 +45,7 @@ fn lecture_partielle_cog_sentinel2_reel() {
 }
 
 #[test]
-fn probe_s1_rtc_et_landsat() {
+fn s1_rtc_et_landsat_signes_lisibles() {
     if !live() {
         return;
     }
@@ -87,7 +87,7 @@ fn probe_s1_rtc_et_landsat() {
 }
 
 #[test]
-fn probe_landsat_qa() {
+fn landsat_qa_remplissage_masque() {
     if !live() {
         return;
     }
@@ -116,5 +116,40 @@ fn probe_landsat_qa() {
                 .or_insert(0usize) += 1;
         }
         eprintln!("{} {:?}", it.id, hist.iter().take(8).collect::<Vec<_>>());
+        assert!(
+            !hist.contains_key(&1),
+            "le remplissage QA (1) doit être masqué en NaN"
+        );
     }
+}
+
+/// Scan réel complet (Sentinel-2 + Sentinel-1 + Landsat) sur 6 km × 6 km en périphérie de Niamey.
+#[test]
+fn scan_reel_niamey() {
+    if !live() {
+        return;
+    }
+    use amanar::pipeline::{ScanConfig, run_scan};
+    let dir = tempfile::tempdir().unwrap();
+    let d = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
+    let mut cfg = ScanConfig::new(
+        "2.10,13.45,2.16,13.51".parse().unwrap(),
+        (d("2025-01-01"), d("2025-02-28")),
+        (d("2026-01-01"), d("2026-02-28")),
+        dir.path().to_path_buf(),
+    );
+    cfg.use_firms = false;
+    cfg.max_cloud = 10.0;
+    cfg.composite.max_scenes = 2;
+    let out = run_scan(&cfg, Arc::new(HttpClient::default())).expect("scan réel");
+    eprintln!("{:?}\n{:?}", out.summary, out.warnings);
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    assert!(out.summary.detections > 0);
+    // En zone périurbaine, de vraies constructions doivent ressortir avec corroboration optique + SAR.
+    assert!(out.summary.by_confidence[2] >= 1);
+    // Sans exploser : le bruit reste minoritaire.
+    assert!(out.summary.changed_area_km2 < 0.2 * 43.0);
+    let run: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join("run.json")).unwrap()).unwrap();
+    assert_eq!(run["scenes"].as_array().unwrap().len(), 3);
 }
